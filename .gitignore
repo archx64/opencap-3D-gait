@@ -1,4 +1,12 @@
-# Byte-compiled / optimized / DLL files
+synchronized_videos/
+output/
+calibration_*_*_*_*/
+.vscode/
+
+[0-9][0-9]-*.yaml
+
+
+1# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
 *$py.class

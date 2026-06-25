@@ -1,0 +1,16 @@
+# config/session.yaml
+# ─────────────────────────────────────────────────────
+# Add these two fields to your existing session.yaml.
+# They are only used by opencap_run.py in lstm mode.
+# ─────────────────────────────────────────────────────
+
+total_rounds: null
+subject_name: null
+p_no: null
+round: null
+day: 31
+month: 03
+
+# ── Anthropometrics (required for LSTM marker augmentation) ──────────────────
+subject_height_m: 0     # metres  — measure standing height
+subject_mass_kg:  0     # kilograms
