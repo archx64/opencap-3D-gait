@@ -65,32 +65,32 @@ FOOT_INDICES_C17 = [15, 16]          # L_Ankle, R_Ankle
 # ─────────────────────────────────────────────────────────────────────────────
 COCO17_TO_OPENSIM = {
     0:  "Nose",
-    1:  "L_Eye",
-    2:  "R_Eye",
-    3:  "L_Ear",
-    4:  "R_Ear",
-    5:  "L_Shoulder",
-    6:  "R_Shoulder",
-    7:  "L_Elbow",
-    8:  "R_Elbow",
-    9:  "L_Wrist",
-    10: "R_Wrist",
-    11: "L_Hip",
-    12: "R_Hip",
-    13: "L_Knee",
-    14: "R_Knee",
-    15: "L_Ankle",
-    16: "R_Ankle",
+    1:  "LEye",
+    2:  "REye",
+    3:  "LEar",
+    4:  "REar",
+    5:  "LShoulder",
+    6:  "RShoulder",
+    7:  "LElbow",
+    8:  "RElbow",
+    9:  "LWrist",
+    10: "RWrist",
+    11: "LHip",
+    12: "RHip",
+    13: "LKnee",
+    14: "RKnee",
+    15: "LAnkle",
+    16: "RAnkle",
 }
 
 # Additional WholeBody foot markers that OpenCap / biomechanics uses
 WHOLEBODY_EXTRA_TO_OPENSIM = {
-    17: "L_BigToe",
-    18: "L_SmallToe",
-    19: "L_Heel",
-    20: "R_BigToe",
-    21: "R_SmallToe",
-    22: "R_Heel",
+    17: "LBigToe",
+    18: "LSmallToe",
+    19: "LHeel",
+    20: "RBigToe",
+    21: "RSmallToe",
+    22: "RHeel",
 }
 
 
@@ -239,11 +239,6 @@ def main():
     raw_3d_history = []
     frame_idx = 0
 
-    plt.ion()
-    fig = plt.figure(figsize=(10, 8))
-    ax  = fig.add_subplot(111, projection="3d")
-    ax.view_init(elev=20, azim=45)
-
     while True:
         frames = [c.read()[1] for c in caps]
         if any(f is None for f in frames):
@@ -363,21 +358,6 @@ def main():
         smoothed = smoother.update(aligned) if SKELETON_SMOOTHING else aligned
         final_data.append(smoothed)
 
-        # Live visualisation (every 2nd frame)
-        if i % 2 == 0:
-            ax.cla()
-            valid = smoothed[~np.isnan(smoothed[:, 0])]
-            if len(valid) > 0:
-                ax.scatter(valid[:, 0], valid[:, 2], valid[:, 1], c="red", s=1)
-                ax.set_xlim(X_LIMITS)
-                ax.set_ylim(Y_LIMITS)
-                ax.set_zlim(Z_LIMITS)
-                ax.set_xlabel("X (Width)")
-                ax.set_ylabel("Z (Depth)")
-                ax.set_zlabel("Y (Height)")
-                ax.set_title(f"Aligned Frame {i}")
-            plt.pause(0.001)
-
     # ── Save CSV ──
     os.makedirs(os.path.dirname(OUTPUT_CSV), exist_ok=True)
     with open(OUTPUT_CSV, "w", newline="") as f_csv:
@@ -403,10 +383,30 @@ def main():
               num_joints=num_joints, pose_mode=POSE_MODE)
     print(SUCCESS + f"TRC saved: {OUTPUT_TRC}")
 
-    print(INFO + "Closing visualisation in 3 s...")
+    # ── 3D visualisation (after all files saved) ──
+    print(INFO + "Starting 3D visualisation...")
+    plt.ion()
+    fig = plt.figure(figsize=(10, 8))
+    ax  = fig.add_subplot(111, projection="3d")
+    ax.view_init(elev=20, azim=45)
+
+    for i, smoothed in enumerate(final_data):
+        ax.cla()
+        valid = smoothed[~np.isnan(smoothed[:, 0])]
+        if len(valid) > 0:
+            ax.scatter(valid[:, 0], valid[:, 2], valid[:, 1], c="red", s=1)
+            ax.set_xlim(X_LIMITS)
+            ax.set_ylim(Y_LIMITS)
+            ax.set_zlim(Z_LIMITS)
+            ax.set_xlabel("X (Width)")
+            ax.set_ylabel("Z (Depth)")
+            ax.set_zlabel("Y (Height)")
+            ax.set_title(f"Aligned Frame {i}")
+        plt.pause(1 / 25)
+
     plt.pause(3)
-    cv2.destroyAllWindows()
     plt.close()
+    cv2.destroyAllWindows()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

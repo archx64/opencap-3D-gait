@@ -5,6 +5,7 @@ export LD_LIBRARY_PATH="/home/aicenter/miniconda3/envs/mmpose/lib/python3.8/site
 
 export YAML_FILE="config/05-Fom.yaml"
 
+
 export QT_LOGGING_RULES="*.debug=false;*.warning=false"
 
 
@@ -42,21 +43,11 @@ with open('${YAML_FILE}', 'w') as f:
     yaml.dump(cfg, f)
 "
 
-  TRC="output_mahidol/trc/${DAY}-${MONTH}_${SUBJECT}_p${P_NO}_r${r}.trc"
-
-  echo "--- [1/2] Pose estimation + triangulation ---"
+  echo "--- Pose estimation + triangulation ---"
   python -um src.pose_estimation
-
-  echo "--- [2/2] OpenCap IK (lstm mode) ---"
-  python -um src.opencap_run \
-    --trc    "$TRC"    \
-    --mode   lstm      \
-    --height "$HEIGHT" \
-    --mass   "$MASS"
 
   echo "===== ROUND $r complete ====="
 done
 
 echo ""
 echo "All $TOTAL rounds done."
-echo "Results in: output_mahidol/trc/opencap_session/OpenSimData/Kinematics/"

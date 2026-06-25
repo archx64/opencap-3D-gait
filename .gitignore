@@ -2,6 +2,7 @@ synchronized_videos/
 output/
 calibration_*_*_*_*/
 .vscode/
+output/
 
 [0-9][0-9]-*.yaml
 

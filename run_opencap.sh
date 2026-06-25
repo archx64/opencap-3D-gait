@@ -4,6 +4,8 @@ set -e
 export YAML_FILE="config/05-Fom.yaml"
 
 export QT_LOGGING_RULES="*.debug=false;*.warning=false"
+export TF_USE_LEGACY_KERAS=1
+export LD_LIBRARY_PATH="/home/aicenter/miniconda3/envs/tensorflow/casadi/lib:$LD_LIBRARY_PATH"
 
 # ── Read fields from session.yaml ────────────────────────────────────────────
 read_yaml() {

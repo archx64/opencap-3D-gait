@@ -128,7 +128,10 @@ LSTM_UPPER_FEATURES = [
 
 def _add_paths():
     """Prepend both opencap repos to sys.path."""
-    for p in [OPENCAP_CORE_DIR, OPENCAP_PROCESSING_DIR]:
+    # Insert in reverse order so OPENCAP_CORE_DIR ends up at position 0,
+    # preventing opencap-processing/utils.py (which imports opensim) from
+    # shadowing opencap-core/utils.py during utilsAugmenter import.
+    for p in [OPENCAP_PROCESSING_DIR, OPENCAP_CORE_DIR]:
         if p not in sys.path:
             sys.path.insert(0, p)
 
@@ -250,8 +253,8 @@ def _write_trc_from_dict(marker_dict: dict[str, np.ndarray],
 
 def build_lstm_input_trc(src_trc: str, dst_trc: str) -> None:
     """
-    Read the raw RTMW-x TRC, add a synthesised Neck marker, and write a new
-    TRC that contains exactly the feature markers expected by the LSTM.
+    Read the raw RTMW-x TRC, add synthesised Neck and midHip markers, and write
+    a new TRC containing the feature + reference markers expected by the LSTM.
     Missing markers are left as NaN (the LSTM handles them via interpolation).
     """
     data = _trc_to_dict(src_trc)
@@ -260,14 +263,15 @@ def build_lstm_input_trc(src_trc: str, dst_trc: str) -> None:
     # Synthesise Neck = midpoint of LShoulder and RShoulder
     ls = data.get("LShoulder", np.full((n_frames, 3), np.nan))
     rs = data.get("RShoulder", np.full((n_frames, 3), np.nan))
-    data["Neck"] = np.where(
-        np.isnan(ls) | np.isnan(rs),
-        np.nan,
-        (ls + rs) / 2.0
-    )
+    data["Neck"] = np.where(np.isnan(ls) | np.isnan(rs), np.nan, (ls + rs) / 2.0)
 
-    # Collect all unique feature markers needed by the LSTM
-    all_features = list(dict.fromkeys(LSTM_LOWER_FEATURES + LSTM_UPPER_FEATURES))
+    # Synthesise midHip = midpoint of LHip and RHip (required as reference marker)
+    lh = data.get("LHip", np.full((n_frames, 3), np.nan))
+    rh = data.get("RHip", np.full((n_frames, 3), np.nan))
+    data["midHip"] = np.where(np.isnan(lh) | np.isnan(rh), np.nan, (lh + rh) / 2.0)
+
+    # Collect all unique feature markers needed by the LSTM (+ reference marker)
+    all_features = list(dict.fromkeys(["midHip"] + LSTM_LOWER_FEATURES + LSTM_UPPER_FEATURES))
     out = {}
     for name in all_features:
         if name in data:
@@ -299,6 +303,19 @@ def run_lstm_augmenter(input_trc: str, output_trc: str) -> str:
     Returns path to the augmented TRC.
     """
     _add_paths()
+    # Patch getToken BEFORE importing utilsAugmenter: opencap-core/utils.py
+    # calls getToken() at module level, so the patch must be in place first.
+    # Setting os.environ["API_TOKEN"] here ensures opencap-processing's
+    # utilsAuthentication.get_token() (also called at import time) skips login.
+    import utilsAuth
+    _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _orig_get_token = utilsAuth.getToken
+    def _get_token_and_save(**_):
+        token = _orig_get_token(saveEnvPath=_project_root)
+        os.environ["API_TOKEN"] = token
+        return token
+    utilsAuth.getToken = _get_token_and_save
+
     try:
         from utilsAugmenter import augmentTRC   # type: ignore
     except ImportError as e:
@@ -335,12 +352,72 @@ def run_lstm_augmenter(input_trc: str, output_trc: str) -> str:
 #  Step C: Run opencap-processing IK
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _prepare_model_with_markers(model_src: str, markerset_xml: str, model_dst: str) -> None:
+    """
+    Copy base model to model_dst and inject the MarkerSet from markerset_xml.
+    The base LaiUhlrich2022.osim has an empty MarkerSet; this fills it with
+    the augmenter marker positions so IK has anatomical landmarks to track.
+    """
+    import xml.etree.ElementTree as ET
+
+    ET.register_namespace('', '')
+    model_tree = ET.parse(model_src)
+    model_root = model_tree.getroot()
+
+    marker_tree = ET.parse(markerset_xml)
+    marker_root = marker_tree.getroot()
+
+    # Pull the <objects> block out of the markerset XML
+    new_objects = marker_root.find('.//MarkerSet/objects')
+    if new_objects is None:
+        raise RuntimeError(f"No <objects> found in {markerset_xml}")
+
+    # Locate and populate the empty <MarkerSet> inside the model
+    filled = False
+    for ms in model_root.iter('MarkerSet'):
+        ms.clear()
+        ms.set('name', 'markerset')
+        ms.append(new_objects)
+        filled = True
+        break
+
+    if not filled:
+        raise RuntimeError(f"No <MarkerSet> found in {model_src}")
+
+    os.makedirs(os.path.dirname(model_dst), exist_ok=True)
+    model_tree.write(model_dst, xml_declaration=True, encoding='UTF-8')
+    print(INFO + f"Model with markers written → {model_dst}")
+
+
 def run_kinematics(session_dir: str, trial_name: str,
                    model_name: str, trc_for_ik: str) -> None:
     """
-    Copy the final TRC into session_dir/MarkerData/ and run utilsKinematics.
+    Run OpenSim IK on the augmented TRC, then read results with utilsKinematics.
     """
     _add_paths()
+
+    # Step 1: import runIKTool while opencap-core's utils is at front.
+    # utilsOpenSim.py does `from utils import storage2numpy` at module level;
+    # opencap-processing/utils.py doesn't define storage2numpy, so core must win.
+    if OPENCAP_CORE_DIR in sys.path:
+        sys.path.remove(OPENCAP_CORE_DIR)
+    sys.path.insert(0, OPENCAP_CORE_DIR)
+    for _mod in ('utils', 'utilsAPI', 'utilsOpenSim'):
+        sys.modules.pop(_mod, None)
+    try:
+        from utilsOpenSim import runIKTool  # type: ignore
+    except ImportError as e:
+        print(ERROR + f"Could not import runIKTool from opencap-core: {e}")
+        print(ERROR + f"  Expected at: {OPENCAP_CORE_DIR}")
+        sys.exit(1)
+
+    # Step 2: swap to opencap-processing for utilsKinematics.
+    # utilsOpenSim is already cached so clearing 'utils' is safe.
+    if OPENCAP_PROCESSING_DIR in sys.path:
+        sys.path.remove(OPENCAP_PROCESSING_DIR)
+    sys.path.insert(0, OPENCAP_PROCESSING_DIR)
+    for _mod in ('utils', 'utilsAPI'):
+        sys.modules.pop(_mod, None)
     try:
         import utilsKinematics   # type: ignore
     except ImportError as e:
@@ -348,15 +425,28 @@ def run_kinematics(session_dir: str, trial_name: str,
         print(ERROR + f"  Expected at: {OPENCAP_PROCESSING_DIR}")
         sys.exit(1)
 
-    # Make sure the IK-input TRC is in MarkerData/
-    marker_dir = os.path.join(session_dir, "MarkerData")
-    os.makedirs(marker_dir, exist_ok=True)
-    dest = os.path.join(marker_dir, f"{trial_name}.trc")
-    if os.path.abspath(trc_for_ik) != os.path.abspath(dest):
-        shutil.copy2(trc_for_ik, dest)
-        print(INFO + f"IK input TRC → {dest}")
+    # ── Model with markers ────────────────────────────────────────────────────
+    model_dir = os.path.join(session_dir, "OpenSimData", "Model")
+    os.makedirs(model_dir, exist_ok=True)
+    model_src = os.path.join(OPENCAP_CORE_DIR,
+                             "opensimPipeline", "Models", f"{model_name}.osim")
+    markerset_xml = os.path.join(OPENCAP_CORE_DIR,
+                                 "opensimPipeline", "Models",
+                                 f"{model_name}_markers_augmenter.xml")
+    model_dst = os.path.join(model_dir, f"{model_name}.osim")
+    # Always rebuild so marker injection is not skipped on re-runs
+    _prepare_model_with_markers(model_src, markerset_xml, model_dst)
+
+    # ── Run IK ────────────────────────────────────────────────────────────────
+    ik_setup = os.path.join(OPENCAP_CORE_DIR,
+                            "opensimPipeline", "IK", "Setup_IK.xml")
+    kin_dir = os.path.join(session_dir, "OpenSimData", "Kinematics")
+    os.makedirs(kin_dir, exist_ok=True)
 
     print(INFO + f"Running IK: trial='{trial_name}' model='{model_name}'")
+    runIKTool(ik_setup, model_dst, trc_for_ik, kin_dir, IKFileName=trial_name)
+
+    # ── Read results ──────────────────────────────────────────────────────────
     print(INFO + f"  Session folder: {session_dir}")
 
     kin = utilsKinematics.kinematics(
